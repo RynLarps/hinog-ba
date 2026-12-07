@@ -2,6 +2,8 @@
 
 *hinog ba?* = "is it ripe?". take a photo of a mango or a banana and it tells you if it's unripe, half-ripe, ripe or overripe.
 
+**try it: [rynlarps.github.io/hinog-ba](https://rynlarps.github.io/hinog-ba/)**
+
 my first image model. it's a small pretrained neural network (MobileNetV3) that i fine-tuned on ~5,400 public photos of mangoes and bananas (~7,500 in total incl. validation and test). the demo runs in the browser, upload a photo or point your camera at the fruit. the photo never leaves your phone.
 
 ![train vs validation accuracy](training_curves.png)
