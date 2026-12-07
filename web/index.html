@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hinog ba?</title>
+<style>
+  :root { --ink: #1d1d1b; --soft: #77756f; --line: #e4e2dc; --bg: #fbfaf7; --bar: #1d1d1b; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 16px/1.5 ui-sans-serif, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 440px; margin: 0 auto; padding: 40px 20px 60px; }
+  h1 { font-size: 22px; margin: 0; font-weight: 600; }
+  .sub { color: var(--soft); margin: 2px 0 24px; font-size: 14px; }
+  .frame { aspect-ratio: 1; border: 1px solid var(--line); border-radius: 12px; overflow: hidden;
+           display: grid; place-items: center; background: #fff; position: relative; }
+  .frame img, .frame video { width: 100%; height: 100%; object-fit: cover; display: none; }
+  .frame .hint { color: var(--soft); font-size: 14px; text-align: center; padding: 20px; }
+  .buttons { display: flex; gap: 8px; margin: 12px 0 24px; }
+  button, label.btn { flex: 1; font: inherit; font-size: 14px; padding: 10px; border-radius: 8px;
+           border: 1px solid var(--ink); background: var(--ink); color: #fff; cursor: pointer; text-align: center; }
+  button.ghost, label.btn.ghost { background: transparent; color: var(--ink); }
+  button:disabled { opacity: .4; cursor: default; }
+  #answer { font-size: 28px; font-weight: 600; margin: 0; min-height: 42px; }
+  #note { color: var(--soft); font-size: 14px; margin: 0 0 16px; min-height: 21px; }
+  .row { display: grid; grid-template-columns: 84px 1fr 44px; align-items: center; gap: 10px;
+         font-size: 14px; margin: 6px 0; }
+  .track { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+  .fill { height: 100%; background: var(--bar); width: 0; transition: width .25s; }
+  .pct { text-align: right; color: var(--soft); font-variant-numeric: tabular-nums; }
+  footer { margin-top: 36px; color: var(--soft); font-size: 12px; }
+  footer a { color: inherit; }
+</style>
+</head>
+<body>
+<main>
+  <h1>hinog ba?</h1>
+  <p class="sub">is your mango or banana ripe yet? take a photo.</p>
+
+  <div class="frame">
+    <div class="hint" id="hint">loading the model…</div>
+    <img id="photo" alt="">
+    <video id="cam" playsinline muted></video>
+  </div>
+
+  <div class="buttons">
+    <label class="btn" id="pick">upload photo<input type="file" accept="image/*" id="file" hidden></label>
+    <button class="ghost" id="camBtn">use camera</button>
+    <button id="snap" hidden>check</button>
+  </div>
+
+  <p id="answer"></p>
+  <p id="note"></p>
+  <div id="bars"></div>
+
+  <footer>
+    a small neural network (MobileNetV3) fine-tuned on ~5,400 public fruit photos.
+    it only knows mangoes and bananas, on a plain background works best.
+    runs in your browser, the photo never leaves your phone.
+  </footer>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
+<script>
+const STAGES = ["unripe", "half-ripe", "ripe", "overripe"];
+const SAY = {
+  "unripe": "not yet, still hilaw",
+  "half-ripe": "almost, give it a day or two",
+  "ripe": "ripe, eat it now",
+  "overripe": "overripe, eat today or make a shake",
+};
+let session, labels, stream;
+const $ = id => document.getElementById(id);
+
+async function load() {
+  labels = await (await fetch("labels.json")).json();
+  session = await ort.InferenceSession.create("model.onnx");
+  $("hint").textContent = "upload a photo or use your camera";
+}
+
+function toTensor(source) {
+  // same steps as training: shortest side to 224, centre crop, normalise
+  const w = source.videoWidth || source.naturalWidth, h = source.videoHeight || source.naturalHeight;
+  const s = Math.min(w, h);
+  const c = document.createElement("canvas"); c.width = c.height = 224;
+  const ctx = c.getContext("2d");
+  ctx.drawImage(source, (w - s) / 2, (h - s) / 2, s, s, 0, 0, 224, 224);
+  const px = ctx.getImageData(0, 0, 224, 224).data;
+  const data = new Float32Array(3 * 224 * 224);
+  for (let i = 0; i < 224 * 224; i++)
+    for (let ch = 0; ch < 3; ch++)
+      data[ch * 224 * 224 + i] = (px[i * 4 + ch] / 255 - labels.mean[ch]) / labels.std[ch];
+  return new ort.Tensor("float32", data, [1, 3, 224, 224]);
+}
+
+async function check(source) {
+  if (!session) return;
+  const out = await session.run({ image: toTensor(source) });
+  const p = Array.from(out.probs.data);
+  const banana = p.slice(0, 4).reduce((a, b) => a + b), mango = 1 - banana;
+  const fruit = banana >= mango ? "banana" : "mango";
+  const part = fruit === "banana" ? p.slice(0, 4) : p.slice(4, 8);
+  const total = part.reduce((a, b) => a + b);
+  const stage = part.map(x => x / total);
+  const best = stage.indexOf(Math.max(...stage));
+  $("answer").textContent = SAY[STAGES[best]];
+  const sure = Math.max(...stage);
+  $("note").textContent = `looks like a ${fruit} (${Math.round(Math.max(banana, mango) * 100)}% sure)` +
+    (sure < 0.55 ? " · not very sure about this one" : "");
+  $("bars").innerHTML = STAGES.map((s, i) =>
+    `<div class="row"><span>${s}</span><div class="track"><div class="fill" style="width:${stage[i] * 100}%"></div></div>` +
+    `<span class="pct">${Math.round(stage[i] * 100)}%</span></div>`).join("");
+}
+
+$("file").onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  stopCam();
+  const img = $("photo");
+  img.onload = () => check(img);
+  img.src = URL.createObjectURL(f);
+  img.style.display = "block"; $("hint").style.display = "none";
+};
+
+function stopCam() {
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  stream = null; $("cam").style.display = "none"; $("snap").hidden = true; $("camBtn").hidden = false;
+}
+
+$("camBtn").onclick = async () => {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+  } catch (e) { $("note").textContent = "couldn't open the camera"; return; }
+  const v = $("cam"); v.srcObject = stream; await v.play();
+  v.style.display = "block"; $("photo").style.display = "none"; $("hint").style.display = "none";
+  $("camBtn").hidden = true; $("snap").hidden = false;
+  const loop = async () => { if (!stream) return; await check(v); setTimeout(loop, 400); };
+  loop();
+};
+$("snap").onclick = stopCam;
+$("snap").textContent = "stop camera";
+
+load().catch(e => { $("hint").textContent = "couldn't load the model: " + e.message; });
+</script>
+</body>
+</html>
